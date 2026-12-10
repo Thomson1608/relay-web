@@ -85,7 +85,8 @@
 </main>
 <div class="toast" id="toast"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<!-- mqtt.js 4.3.7, chuyen sang cu phap ES2017 de chay ca tren trinh duyet cu (Samsung Internet 7, Android 4.4+) -->
+<script src="mqtt.legacy.min.js"></script>
 <script>
 const HOST = "wss://e946f019.ala.asia-southeast1.emqxsl.com:8084/mqtt";
 const KEY = "relayweb.login";
@@ -114,18 +115,29 @@ function daysText(d) {
   if (d === 65) return "T7, CN";
   return DAYS.filter(([, b]) => d & (1 << b)).map(([n]) => n).join(", ");
 }
-const pad = (n) => String(n).padStart(2, "0");
+const pad = (n) => (n < 10 ? "0" : "") + n;
 
 // ---------------------------------------------------------------- MQTT
 function connect(user, pass, remember) {
   $("loginErr").textContent = "";
+  if (typeof mqtt === "undefined") {
+    $("loginErr").textContent = "Không tải được thư viện MQTT. Tải lại trang hoặc thử trình duyệt khác (Chrome).";
+    return;
+  }
   $("go").disabled = true;
   $("conn").textContent = "Đang kết nối…";
-  if (client) client.end(true);
-  client = mqtt.connect(HOST, {
-    username: user, password: pass, clean: true, reconnectPeriod: 5000, connectTimeout: 10000,
-    clientId: "web-" + Math.random().toString(16).slice(2, 10),
-  });
+  try {
+    if (client) client.end(true);
+    client = mqtt.connect(HOST, {
+      username: user, password: pass, clean: true, reconnectPeriod: 5000, connectTimeout: 10000,
+      clientId: "web-" + Math.random().toString(16).slice(2, 10),
+    });
+  } catch (e) {
+    $("go").disabled = false;
+    $("conn").textContent = "Chưa kết nối";
+    $("loginErr").textContent = "Lỗi: " + e.message;
+    return;
+  }
   let ok = false;
   client.on("connect", () => {
     ok = true;
