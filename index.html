@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Công tắc WiFi</title>
+<meta name="robots" content="noindex">
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --text: #1f2328; --sub: #6b7280; --line: #e5e7eb;
+    --on: #2e7d32; --off: #8a8f98; --bad: #c62828; --accent: #2563eb; --chip: #eef2f7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #111418; --card: #1b2027; --text: #e6e8eb; --sub: #9aa3ad; --line: #2b323b;
+      --on: #43a047; --off: #5f6670; --bad: #e53935; --accent: #60a5fa; --chip: #252c35;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .sub { color: var(--sub); font-size: 14px; }
+  .card { background: var(--card); border-radius: 14px; padding: 16px; margin-top: 14px;
+          box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  label { display: block; font-size: 14px; color: var(--sub); margin: 10px 0 4px; }
+  input[type=text], input[type=password], input[type=number], input[type=time], select {
+    width: 100%; padding: 10px 12px; font-size: 16px; border-radius: 10px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  button { font: inherit; border: 0; border-radius: 10px; padding: 10px 14px; cursor: pointer;
+           background: var(--chip); color: var(--text); }
+  button.primary { background: var(--accent); color: #fff; width: 100%; margin-top: 14px; }
+  button:disabled { opacity: .55; cursor: default; }
+  .big { width: 100%; font-size: 22px; font-weight: 700; color: #fff; padding: 20px; margin-top: 10px; }
+  .big.on { background: var(--on); } .big.off { background: var(--off); } .big.bad { background: var(--bad); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row > * { flex: 1 1 auto; }
+  .name { font-size: 18px; font-weight: 700; }
+  .info { font-size: 14px; color: var(--sub); }
+  .timerline { color: var(--on); font-weight: 600; font-size: 14px; margin-top: 6px; }
+  details { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+  summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+  .sched { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .sched .t { font-size: 22px; font-weight: 700; min-width: 72px; }
+  .sched .d { flex: 1; font-size: 14px; color: var(--sub); }
+  .sched.dis .t, .sched.dis .d { opacity: .45; }
+  .days { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .days label { margin: 0; display: inline-flex; gap: 4px; align-items: center; color: var(--text);
+                background: var(--chip); border-radius: 8px; padding: 6px 8px; }
+  .err { color: var(--bad); font-size: 14px; margin-top: 8px; min-height: 1em; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .hidden { display: none !important; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #222; color: #fff;
+           padding: 10px 16px; border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: .95; }
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <div>
+      <h1>Công tắc WiFi</h1>
+      <div class="sub" id="conn">Chưa kết nối</div>
+    </div>
+    <button id="logout" class="hidden">Đăng xuất</button>
+  </div>
+
+  <section id="login" class="card">
+    <div class="name">Đăng nhập</div>
+    <div class="sub">Điều khiển rơ le qua Internet (máy chủ MQTT, mã hóa TLS).</div>
+    <label for="u">Tên đăng nhập</label>
+    <input id="u" type="text" value="web" autocomplete="username">
+    <label for="p">Mật khẩu</label>
+    <input id="p" type="password" autocomplete="current-password">
+    <label style="display:flex;gap:6px;align-items:center;color:var(--text)">
+      <input id="remember" type="checkbox" checked> Ghi nhớ trên máy này
+    </label>
+    <button class="primary" id="go">Kết nối</button>
+    <div class="err" id="loginErr"></div>
+  </section>
+
+  <section id="devices"></section>
+  <div class="sub hidden" id="empty" style="margin-top:16px">Đang chờ thiết bị báo trạng thái…</div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+const HOST = "wss://e946f019.ala.asia-southeast1.emqxsl.com:8084/mqtt";
+const KEY = "relayweb.login";
+const DAYS = [["T2",1],["T3",2],["T4",3],["T5",4],["T6",5],["T7",6],["CN",0]];
+const $ = (id) => document.getElementById(id);
+
+let client = null;
+const devices = {};            // name -> {state, at, online, el, scheds}
+const pending = {};            // id -> {resolve, timer}
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 2200);
+}
+function store(v) { try { v ? localStorage.setItem(KEY, JSON.stringify(v)) : localStorage.removeItem(KEY); } catch (e) {} }
+function load() { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { return null; } }
+
+function timerText(sec, action) {
+  const m = Math.ceil(sec / 60);
+  const t = m >= 60 ? Math.floor(m / 60) + " giờ" + (m % 60 ? " " + (m % 60) + " phút" : "") : m + " phút";
+  return (action ? "Bật" : "Tắt") + " sau " + t;
+}
+function daysText(d) {
+  if (d === 127) return "Mỗi ngày";
+  if (d === 62) return "T2 – T6";
+  if (d === 65) return "T7, CN";
+  return DAYS.filter(([, b]) => d & (1 << b)).map(([n]) => n).join(", ");
+}
+const pad = (n) => String(n).padStart(2, "0");
+
+// ---------------------------------------------------------------- MQTT
+function connect(user, pass, remember) {
+  $("loginErr").textContent = "";
+  $("go").disabled = true;
+  $("conn").textContent = "Đang kết nối…";
+  if (client) client.end(true);
+  client = mqtt.connect(HOST, {
+    username: user, password: pass, clean: true, reconnectPeriod: 5000, connectTimeout: 10000,
+    clientId: "web-" + Math.random().toString(16).slice(2, 10),
+  });
+  let ok = false;
+  client.on("connect", () => {
+    ok = true;
+    if (remember) store({ user, pass }); else store(null);
+    $("login").classList.add("hidden");
+    $("logout").classList.remove("hidden");
+    $("go").disabled = false;
+    $("conn").textContent = "Đã kết nối qua Internet ☁";
+    if (!Object.keys(devices).length) $("empty").classList.remove("hidden");
+    client.subscribe(["relay/+/state", "relay/+/resp", "relay/+/online"]);
+  });
+  client.on("reconnect", () => { $("conn").textContent = "Đang kết nối lại…"; });
+  client.on("close", () => { if (ok) $("conn").textContent = "Mất kết nối, đang thử lại…"; });
+  client.on("error", (e) => {
+    if (!ok) {
+      client.end(true);
+      $("go").disabled = false;
+      $("conn").textContent = "Chưa kết nối";
+      $("loginErr").textContent = /auth|Not authorized|Bad user/i.test(e.message)
+        ? "Sai tên đăng nhập hoặc mật khẩu." : "Không kết nối được: " + e.message;
+    }
+  });
+  client.on("message", onMessage);
+}
+
+function onMessage(topic, buf) {
+  const [, name, kind] = topic.split("/");
+  const text = buf.toString();
+  if (kind === "resp") {
+    let j; try { j = JSON.parse(text); } catch (e) { return; }
+    const p = pending[j.id];
+    if (p) { clearTimeout(p.timer); delete pending[j.id]; p.resolve(j); }
+    if (j.body && j.body.name) updateState(name, j.body);
+    return;
+  }
+  const d = device(name);
+  if (kind === "online") { d.online = text === "1"; render(name); }
+  if (kind === "state") { try { updateState(name, JSON.parse(text)); } catch (e) {} }
+}
+
+function send(name, cmd) {
+  return new Promise((resolve) => {
+    if (!client || !client.connected) { toast("Chưa kết nối"); return resolve(null); }
+    const id = Math.random().toString(16).slice(2, 12);
+    pending[id] = { resolve, timer: setTimeout(() => { delete pending[id]; toast("ESP không phản hồi"); resolve(null); }, 7000) };
+    client.publish(`relay/${name}/cmd`, `${id}|${cmd}`);
+  }).then((j) => {
+    if (j && j.code !== 200) { toast("Lỗi: " + ((j.body && j.body.error) || j.code)); return null; }
+    return j ? j.body : null;
+  });
+}
+
+// ---------------------------------------------------------------- UI
+function device(name) {
+  if (!devices[name]) {
+    devices[name] = { state: null, at: 0, online: true, el: null, scheds: [] };
+    buildCard(name);
+    $("empty").classList.add("hidden");
+  }
+  return devices[name];
+}
+
+function updateState(name, s) {
+  const d = device(name);
+  d.state = s; d.at = Date.now();
+  if (s.cloud === 1) d.online = true;
+  render(name);
+}
+
+function buildCard(name) {
+  const el = document.createElement("section");
+  el.className = "card";
+  el.innerHTML = `
+    <div class="name"></div>
+    <div class="info"></div>
+    <div class="timerline hidden"></div>
+    <button class="big off">…</button>
+    <details>
+      <summary>⏱ Hẹn giờ đếm ngược</summary>
+      <div class="row" style="margin-top:6px">
+        <select class="tAct"><option value="0">Tắt sau</option><option value="1">Bật sau</option></select>
+        <input class="tMin" type="number" min="1" max="10080" placeholder="phút">
+        <button class="tSet">Đặt</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button data-m="15">15 phút</button><button data-m="30">30 phút</button>
+        <button data-m="60">1 giờ</button><button data-m="120">2 giờ</button>
+      </div>
+      <button class="tCancel hidden" style="margin-top:8px;width:100%">Hủy hẹn giờ</button>
+    </details>
+    <details class="schedBox">
+      <summary>📅 Lịch hằng ngày</summary>
+      <div class="list"></div>
+      <div style="margin-top:10px">
+        <div class="row">
+          <input class="sTime" type="time" value="18:00">
+          <select class="sAct"><option value="1">Bật</option><option value="0">Tắt</option></select>
+        </div>
+        <div class="days">${DAYS.map(([n, b]) => `<label><input type="checkbox" value="${b}" checked>${n}</label>`).join("")}</div>
+        <button class="sAdd primary">+ Thêm lịch</button>
+      </div>
+    </details>`;
+  el.querySelector(".name").textContent = name;
+  const big = el.querySelector(".big");
+  big.onclick = async () => {
+    const d = devices[name];
+    big.disabled = true;
+    await send(name, d.state && d.state.state ? "off" : "on");
+    big.disabled = false;
+  };
+  const startTimer = async (min) => {
+    const a = el.querySelector(".tAct").value;
+    if (!(min > 0 && min <= 10080)) return toast("Nhập 1–10080 phút");
+    if (await send(name, `timer?sec=${min * 60}&a=${a}`)) toast("Đã đặt: " + timerText(min * 60, a === "1"));
+  };
+  el.querySelector(".tSet").onclick = () => startTimer(parseInt(el.querySelector(".tMin").value, 10));
+  el.querySelectorAll("button[data-m]").forEach((b) => b.onclick = () => startTimer(+b.dataset.m));
+  el.querySelector(".tCancel").onclick = async () => { if (await send(name, "timer?sec=0")) toast("Đã hủy hẹn giờ"); };
+
+  el.querySelector(".schedBox").addEventListener("toggle", (e) => { if (e.target.open) loadScheds(name); });
+  el.querySelector(".sAdd").onclick = async () => {
+    const [h, m] = el.querySelector(".sTime").value.split(":").map(Number);
+    let mask = 0;
+    el.querySelectorAll(".days input:checked").forEach((c) => mask |= 1 << +c.value);
+    if (!mask) return toast("Chọn ít nhất 1 ngày");
+    const r = await send(name, `schedule/set?i=-1&en=1&h=${h}&m=${m}&a=${el.querySelector(".sAct").value}&d=${mask}`);
+    if (r) { showScheds(name, r); toast("Đã lưu lịch"); }
+  };
+  $("devices").appendChild(el);
+  devices[name].el = el;
+}
+
+async function loadScheds(name) {
+  const r = await send(name, "schedules");
+  if (r) showScheds(name, r);
+}
+
+function showScheds(name, r) {
+  const list = devices[name].el.querySelector(".list");
+  list.innerHTML = "";
+  if (!r.list || !r.list.length) { list.innerHTML = '<div class="sub" style="padding:6px 0">Chưa có lịch nào.</div>'; return; }
+  for (const s of r.list) {
+    const row = document.createElement("div");
+    row.className = "sched" + (s.en ? "" : " dis");
+    row.innerHTML = `<div class="t">${pad(s.h)}:${pad(s.m)}</div>
+      <div class="d"><b style="color:var(${s.a ? "--on" : "--off"})">${s.a ? "BẬT" : "TẮT"}</b> · ${daysText(s.d)}</div>
+      <input type="checkbox" title="Bật/tắt lịch" ${s.en ? "checked" : ""}>
+      <button>Xóa</button>`;
+    row.querySelector("input").onchange = async (e) => {
+      const x = await send(name, `schedule/set?i=${s.i}&en=${e.target.checked ? 1 : 0}&h=${s.h}&m=${s.m}&a=${s.a}&d=${s.d}`);
+      if (x) showScheds(name, x);
+    };
+    row.querySelector("button").onclick = async () => {
+      if (!confirm(`Xóa lịch ${pad(s.h)}:${pad(s.m)}?`)) return;
+      const x = await send(name, `schedule/del?i=${s.i}`);
+      if (x) showScheds(name, x);
+    };
+    list.appendChild(row);
+  }
+}
+
+function render(name) {
+  const d = devices[name], el = d.el, s = d.state;
+  const big = el.querySelector(".big"), info = el.querySelector(".info"), tl = el.querySelector(".timerline");
+  if (!d.online) {
+    big.className = "big bad"; big.textContent = "MẤT KẾT NỐI";
+    info.textContent = "ESP đang offline (mất điện hoặc mất WiFi)";
+  } else if (s) {
+    big.className = "big " + (s.state ? "on" : "off");
+    big.textContent = s.state ? "ĐANG BẬT" : "ĐANG TẮT";
+    info.textContent = `Giờ ESP ${s.time} · IP nhà ${s.ip}`;
+  }
+  const left = s && s.timer ? s.timer - Math.floor((Date.now() - d.at) / 1000) : 0;
+  tl.classList.toggle("hidden", !(left > 0));
+  el.querySelector(".tCancel").classList.toggle("hidden", !(left > 0));
+  if (left > 0) tl.textContent = "⏱ " + timerText(left, !!s.timerAction);
+}
+setInterval(() => Object.keys(devices).forEach(render), 15000);
+
+// ---------------------------------------------------------------- khoi dong
+$("go").onclick = () => {
+  const u = $("u").value.trim(), p = $("p").value;
+  if (!u || !p) { $("loginErr").textContent = "Nhập tên đăng nhập và mật khẩu."; return; }
+  connect(u, p, $("remember").checked);
+};
+$("p").addEventListener("keydown", (e) => { if (e.key === "Enter") $("go").click(); });
+$("logout").onclick = () => {
+  store(null);
+  if (client) client.end(true);
+  location.reload();
+};
+const saved = load();
+if (saved) { $("u").value = saved.user; connect(saved.user, saved.pass, true); }
+</script>
+</body>
+</html>
